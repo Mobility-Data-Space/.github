@@ -42,11 +42,34 @@ inputs:
       build.
     required: false
     default: 'true'
+  report:
+    description: >-
+      Whether to run the (non-failing) report scan and upload it as an
+      artifact.
+    required: false
+    default: 'true'
+  sarif:
+    description: >-
+      Whether to also scan in SARIF format and upload the results to GitHub
+      code scanning (Security tab). Requires the job to have
+      'security-events: write' and code scanning to be available on the
+      repository (public repositories, or private ones with GitHub Code
+      Security).
+    required: false
+    default: 'false'
+  sarif-category:
+    description: >-
+      Code scanning category of the uploaded SARIF. Alerts are tracked per
+      category, so use a stable value per image (e.g. 'trivy-image/<image>')
+      for alerts to be closed once fixed.
+    required: false
+    default: trivy-image
 
 runs:
   using: composite
   steps:
     - name: Trivy image scan (report)
+      if: ${{ inputs.report == 'true' }}
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       with:
         version: latest
@@ -58,10 +81,30 @@ runs:
 
     - name: Upload scan report
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      if: always()
+      if: ${{ always() && inputs.report == 'true' }}
       with:
         name: ${{ inputs.report-name }}
         path: ${{ inputs.output-file }}
+
+    - name: Trivy image scan (SARIF)
+      if: ${{ inputs.sarif == 'true' }}
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        version: latest
+        image-ref: ${{ inputs.image-ref }}
+        format: sarif
+        output: trivy-image.sarif
+        severity: ${{ inputs.report-severity }}
+        limit-severities-for-sarif: true
+        trivyignores: ${{ inputs.trivyignore }}
+        scanners: ${{ inputs.scanners }}
+
+    - name: Upload SARIF to code scanning
+      if: ${{ inputs.sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      with:
+        sarif_file: trivy-image.sarif
+        category: ${{ inputs.sarif-category }}
 
     - name: Fail on ${{ inputs.fail-severity }} vulnerabilities
       if: ${{ inputs.fail == 'true' }}

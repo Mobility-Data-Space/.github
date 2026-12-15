@@ -14,6 +14,12 @@ name: Periodic Image Rescan
 #         images: '["mobility-data-space/mds-observer"]'
 #         tag-source: package
 #         package-name: mds-observer
+#
+# Set `upload-sarif: true` to also publish the findings of the latest tag to
+# GitHub code scanning (Security tab). The calling job must then grant
+# `security-events: write` (plus `contents: read` and `packages: read`), and
+# code scanning must be available on the repository (public repositories, or
+# private ones with GitHub Code Security).
 
 on:
   workflow_call:
@@ -91,6 +97,15 @@ on:
         required: false
         type: string
         default: .trivyignore
+      upload-sarif:
+        description: >-
+          Upload the findings of the latest released tag to GitHub code
+          scanning, one category per image. Only the latest tag is uploaded so
+          alerts are closed once a newer release fixes them. Requires the caller
+          to grant 'security-events: write'.
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   fetch-tags:
@@ -183,3 +198,39 @@ jobs:
           report-name: ${{ steps.id.outputs.name }}
           output-file: ${{ steps.id.outputs.name }}.txt
           fail: ${{ !inputs.fail-on-latest-only || matrix.tag == needs.fetch-tags.outputs.latest }}
+
+  code-scanning:
+    name: Code scanning ${{ matrix.image }}:${{ needs.fetch-tags.outputs.latest }}
+    needs: fetch-tags
+    if: ${{ inputs.upload-sarif && needs.fetch-tags.outputs.latest != '' }}
+    runs-on: ubuntu-latest
+    # No `permissions` block on purpose: the job inherits the caller's token,
+    # which must include `security-events: write`. Declaring it here would make
+    # the whole workflow fail for callers that do not opt in and do not grant it.
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJson(inputs.images) }}
+    steps:
+      - name: Checkout
+        if: ${{ inputs.checkout }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to the container registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Scan image with Trivy and upload SARIF
+        uses: Mobility-Data-Space/.github/actions/trivy-image-scan@main
+        with:
+          image-ref: ${{ inputs.registry }}/${{ matrix.image }}:${{ needs.fetch-tags.outputs.latest }}
+          scanners: ${{ inputs.scanners }}
+          report-severity: ${{ inputs.report-severity }}
+          trivyignore: ${{ inputs.trivyignore }}
+          report: false
+          fail: false
+          sarif: true
+          sarif-category: trivy-image/${{ matrix.image }}
