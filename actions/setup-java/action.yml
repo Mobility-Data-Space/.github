@@ -20,7 +20,33 @@ runs:
         java-version: ${{ inputs.java-version }}
         distribution: ${{ inputs.distribution }}
 
+    # setup-gradle is kept for wrapper validation and the job summary. Its basic cache provider restores only an exact
+    # key (the hash of the build files), so any change to them, e.g. a dependency bump, starts from an empty cache:
+    # caching is done below instead, with a prefix fallback.
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       with:
-        cache-provider: basic
+        cache-provider: external
+
+    # On the default branch: restore, then save a new entry at the end of the job when the build files changed.
+    - name: Cache Gradle dependencies
+      if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
+        restore-keys: gradle-${{ runner.os }}-
+
+    # Elsewhere (pull requests, other branches): restore only, falling back to the latest default-branch entry when the
+    # build files changed, so that pull requests don't fill the cache quota and evict the default-branch entries.
+    - name: Restore Gradle dependencies
+      if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
+        restore-keys: gradle-${{ runner.os }}-
